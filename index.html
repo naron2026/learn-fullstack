@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codeflow Academy</title>
+  <meta name="description" content="Interactive full-stack web development tutorials: HTML, CSS, JavaScript, React, Node.js and Next.js with live code, challenges and quizzes.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237c5cff'/><text x='16' y='21' font-size='14' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>&lt;/&gt;</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/lint/lint.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Apply the saved sidebar state before first paint so it doesn't flash open -->
+  <script>try { if ((JSON.parse(localStorage.getItem("codeflow-prefs-v1")) || {}).sidebarCollapsed) document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="menu-btn" id="menu" aria-label="Toggle menu" aria-controls="sidebar">☰</button>
+    <a class="brand" href="#/"><span class="brand-mark">&lt;/&gt;</span><span>Codeflow <span class="full">Academy</span></span></a>
+    <div class="search">
+      <span class="search-icon">⌕</span>
+      <input id="search" type="search" placeholder="Search lessons…" autocomplete="off" aria-label="Search lessons">
+      <kbd>/</kbd>
+      <div class="search-results" id="search-results"></div>
+    </div>
+    <div class="top-stats">
+      <span class="chip hide-sm" id="streak" title="Day streak">🔥 0</span>
+      <span class="chip hide-sm" id="level" title="Level">Lv 1</span>
+      <span class="chip" id="xp" title="Experience points">0 XP</span>
+      <button class="icon-btn" id="theme" aria-label="Toggle theme">☀️</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main" id="main"></main>
+  </div>
+
+  <!-- Code editor (CodeMirror 5). The site falls back to plain textareas if offline. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/jsx/jsx.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/xml-fold.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closetag.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/runmode/runmode.min.js"></script>
+  <!-- Autocomplete while typing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/xml-hint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/html-hint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/css-hint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/javascript-hint.min.js"></script>
+  <!-- Emmet abbreviations (ul>li*3 + Tab) -->
+  <script src="https://cdn.jsdelivr.net/npm/@emmetio/codemirror-plugin@1.2.4/dist/browser.js"></script>
+  <!-- Syntax errors as red squiggles: CodeMirror lint + Acorn (JS) + HTMLHint (HTML); CSS is checked in js/lint.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/lint/lint.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/acorn/8.12.1/acorn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/htmlhint@1.1.4/dist/htmlhint.min.js"></script>
+
+  <script src="js/core.js"></script>
+  <script src="js/lint.js"></script>
+  <script src="js/ai-check.js"></script>
+  <script src="js/ai-review.js"></script>
+  <script src="js/sandbox.js"></script>
+  <script src="js/color-picker.js"></script>
+  <script src="js/playground.js"></script>
+  <script src="js/widgets.js"></script>
+  <script src="js/blocks.js"></script>
+
+  <!-- Course content: one file per course, in learning-path order -->
+  <script src="content/html.js"></script>
+  <script src="content/css.js"></script>
+  <script src="content/bootstrap.js"></script>
+  <script src="content/tailwind.js"></script>
+  <script src="content/javascript.js"></script>
+  <script src="content/react.js"></script>
+  <script src="content/node.js"></script>
+  <script src="content/nextjs.js"></script>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
