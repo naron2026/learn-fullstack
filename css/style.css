@@ -695,6 +695,15 @@ body.dv-open { overflow: hidden; }
 .tchat-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
 .tchat-suggest button { padding: 6px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: 500 0.8rem var(--font); cursor: pointer; text-align: left; }
 .tchat-suggest button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.tchat-form[hidden] { display: none; }
+.tutor-signin { margin: auto 0; padding: 22px 18px; text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; font-size: 0.9rem; line-height: 1.5; }
+.tutor-signin p { margin: 0 0 8px; color: var(--muted); }
+.tutor-signin p b { color: var(--text); font-size: 1rem; }
+.tutor-signin .btn { margin-top: 6px; }
+.tutor-lock { font-size: 2rem; margin-bottom: 6px; }
+.tutor-signin.compact { margin: 0; padding: 4px 0 2px; text-align: left; background: none; border: 0; }
+.tutor-signin.compact p { color: #c7cbe8; }
+.tutor-signin.compact p b { color: #fff; font-size: 0.9rem; }
 .tchat-form { padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--surface); }
 .tchat-form textarea { width: 100%; box-sizing: border-box; resize: none; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); color: var(--text); font: 0.9rem/1.4 var(--font); }
 .tchat-form textarea:focus { outline: none; border-color: var(--accent); }

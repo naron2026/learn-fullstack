@@ -5,6 +5,7 @@
      Tutor.explainButton(pg, text)     the "Explain" button the playground adds to console errors
      Tutor.setActive(pg)               the playground the student ran last (its code goes along with chat questions)
      Tutor.openChat()                  opens the chat panel (also the "🤖 Ask tutor" button, bottom right)
+   Signed-out students see a "Sign in to use the AI tutor" card with a Google sign-in button instead.
    The chat is hidden during exams and assignments.
    Set window.TUTOR_ENDPOINT before this file loads to use a tutor hosted somewhere else.
    ========================================================== */
@@ -14,6 +15,20 @@ const Tutor = (() => {
   const memo = new Map(); // same error explanation in this visit → same answer, without using up the quota
 
   const available = () => /^https?:$/.test(location.protocol) && !!(window.Cloud && window.Cloud.enabled);
+  const signedIn = () => !!(window.Cloud && window.Cloud.user);
+
+  // Shown instead of an answer when nobody is signed in
+  const signInCard = (compact) => `<div class="tutor-signin${compact ? " compact" : ""}">
+      ${compact ? "" : '<div class="tutor-lock">🔒</div>'}
+      <p><b>Sign in to use the AI tutor</b></p>
+      <p>The tutor is free. Sign in with your Google account first, so it knows who is asking (each student has a daily number of questions).</p>
+      <button type="button" class="btn sm primary" data-signin>Sign in with Google</button>
+    </div>`;
+  // Opens Google sign-in; resolves to true once signed in
+  async function signIn() {
+    await window.Cloud.signIn();
+    return signedIn();
+  }
   // No chat while being tested: exams (#/quiz/<id>) and class assignments
   const chatAllowed = () => available() && !/^#\/(quiz\/[^/]+|assignment)/.test(location.hash);
 
@@ -54,10 +69,7 @@ const Tutor = (() => {
     const key = JSON.stringify(payload);
     if (useMemo && memo.has(key)) { onText(memo.get(key)); return memo.get(key); }
 
-    if (!window.Cloud.user) {
-      await window.Cloud.signIn();
-      if (!window.Cloud.user) throw new Error("Sign in with Google to use the AI tutor.");
-    }
+    if (!signedIn()) { const e = new Error("Sign in with Google to use the AI tutor."); e.code = "signin"; throw e; }
     const token = await window.Cloud.idToken();
     let r;
     try {
@@ -108,6 +120,14 @@ const Tutor = (() => {
         line.after(box);
       }
       const body = box.querySelector(".tutor-body");
+      if (!signedIn()) {
+        body.innerHTML = signInCard(true);
+        body.querySelector("[data-signin]").addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (await signIn()) btn.click(); // signed in: ask straight away
+        });
+        return;
+      }
       body.innerHTML = '<span class="tutor-wait">Thinking…</span>';
       btn.disabled = true;
       const ctx = lessonContext();
@@ -190,9 +210,10 @@ const Tutor = (() => {
     });
     input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; });
     panel.addEventListener("keydown", (e) => { if (e.key === "Escape") closeChat(); });
-    panel.querySelector(".tchat-msgs").addEventListener("click", (e) => {
+    panel.querySelector(".tchat-msgs").addEventListener("click", async (e) => {
       const s = e.target.closest("[data-suggest]");
       if (s) send(s.dataset.suggest);
+      if (e.target.closest("[data-signin]") && (await signIn())) { drawAll(); input.focus(); }
     });
     refresh();
   }
@@ -207,6 +228,9 @@ const Tutor = (() => {
     const box = panel.querySelector(".tchat-msgs");
     const ctx = lessonContext();
     panel.querySelector(".tchat-lesson").textContent = ctx.lesson;
+    const form = panel.querySelector(".tchat-form");
+    form.hidden = !signedIn();
+    if (!signedIn()) { box.innerHTML = signInCard(false); return; }
     box.innerHTML = history.length
       ? history.map(bubble).join("")
       : `<div class="tchat-msg bot prose"><p>Hi! I'm your coding tutor. Ask me anything about <b>${U.esc(ctx.lesson)}</b> or your code. I'll explain things and give hints, but I won't write your challenge answers for you. 😉</p></div>
@@ -224,7 +248,7 @@ const Tutor = (() => {
     fab.hidden = true;
     document.body.classList.remove("tutor-fab-on");
     drawAll();
-    panel.querySelector("textarea").focus();
+    if (signedIn()) panel.querySelector("textarea").focus();
   }
 
   function closeChat() {
@@ -235,6 +259,7 @@ const Tutor = (() => {
   async function send(text) {
     text = String(text || "").trim();
     if (!text || busy) return;
+    if (!signedIn()) { drawAll(); return; }
     const input = panel.querySelector("textarea");
     const box = panel.querySelector(".tchat-msgs");
     input.value = "";
@@ -262,9 +287,10 @@ const Tutor = (() => {
       history.push({ role: "assistant", content: answer });
     } catch (err) {
       history.pop(); // not answered: take the question back so it can be sent again
+      input.value = text;
+      if (err.code === "signin") { drawAll(); return; }
       reply.classList.add("error");
       reply.innerHTML = `<span class="tutor-err">${U.esc(err.message)}</span>`;
-      input.value = text;
     } finally {
       busy = false;
       panel.classList.remove("busy");
@@ -285,7 +311,7 @@ const Tutor = (() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
   else build();
   window.addEventListener("hashchange", () => setTimeout(refresh));
-  window.addEventListener("auth", refresh);
+  window.addEventListener("auth", () => { refresh(); if (panel && !panel.hidden && !busy) drawAll(); });
 
   return { available, explainButton, ask, setActive, openChat };
 })();
