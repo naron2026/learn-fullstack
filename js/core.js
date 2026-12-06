@@ -118,7 +118,7 @@ const Prefs = (() => {
   };
 })();
 
-/* ---------- Progress store (localStorage) ---------- */
+/* ---------- Progress store (localStorage; js/cloud.js syncs it to Firestore when signed in) ---------- */
 const Store = (() => {
   const KEY = "codeflow-progress-v1";
   const DRAFTS = "codeflow-drafts-v1";
@@ -128,9 +128,14 @@ const Store = (() => {
   let drafts = {};
   try { drafts = JSON.parse(localStorage.getItem(DRAFTS)) || {}; } catch (e) {}
 
-  const save = () => {
+  // `source` tells listeners (the cloud sync) where a change came from: "local", "remote", "reset" or "signout"
+  const save = (source = "local") => {
     try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
-    window.dispatchEvent(new CustomEvent("progress"));
+    window.dispatchEvent(new CustomEvent("progress", { detail: { source } }));
+  };
+  const saveDrafts = () => {
+    try { localStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch (e) {}
+    window.dispatchEvent(new CustomEvent("drafts"));
   };
   const today = () => new Date().toISOString().slice(0, 10);
   const touch = () => { const d = today(); if (!data.days.includes(d)) { data.days.push(d); data.days = data.days.slice(-90); } };
@@ -162,9 +167,18 @@ const Store = (() => {
       return n;
     },
     level() { return Math.floor(data.xp / 200) + 1; },
+    blank,
+    get drafts() { return drafts; },
     draft: (id) => drafts[id],
-    saveDraft(id, files) { drafts[id] = files; try { localStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch (e) {} },
-    clearDraft(id) { delete drafts[id]; try { localStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch (e) {} },
-    reset() { data = blank(); drafts = {}; try { localStorage.removeItem(KEY); localStorage.removeItem(DRAFTS); } catch (e) {} save(); },
+    saveDraft(id, files) { drafts[id] = files; saveDrafts(); },
+    clearDraft(id) { delete drafts[id]; saveDrafts(); },
+    // Swap in progress and drafts wholesale (cloud merge on sign-in, clearing on sign-out)
+    replace(d, dr, source) {
+      data = Object.assign(blank(), d);
+      drafts = dr || {};
+      try { localStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch (e) {}
+      save(source);
+    },
+    reset() { data = blank(); drafts = {}; try { localStorage.removeItem(DRAFTS); } catch (e) {} save("reset"); },
   };
 })();

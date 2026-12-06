@@ -11,6 +11,29 @@ const App = (() => {
   let pendingPlayground = null;
   let playgroundBack = null; // { hash, title, scroll } of the lesson that opened the playground
   let restoreScroll = null;
+  let saveShortcut = null; // ⌘/Ctrl + S handler while a playground is open
+  let leaveWarning = null; // returns true when the open pen has unsaved changes
+
+  // Resolves with window.Cloud once js/cloud.js has loaded and knows who is signed in
+  const cloudReady = () => new Promise((res) => {
+    const go = () => window.Cloud.ready.then(() => res(window.Cloud));
+    if (window.Cloud) go(); else window.addEventListener("auth", go, { once: true });
+  });
+  const penLink = (id) => location.origin + location.pathname + "#/pen/" + id;
+
+  // Snapshots of each pen for this browser tab: its code when you opened it and at every save. The diff
+  // viewer compares against them, so you can go back even after saving, until the tab is closed.
+  // Kept in sessionStorage (survives a refresh, cleared with the tab), with memory as a fallback.
+  const SESSION_KEY = "codeflow-pen-session";
+  const sessionMem = {};
+  const sessionAll = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)) || sessionMem; } catch (e) { return sessionMem; } };
+  const sessionSnaps = (id) => sessionAll()[id] || [];
+  const addSessionSnap = (id, kind, files) => {
+    const all = sessionAll();
+    all[id] = sessionSnaps(id).concat({ kind, at: Date.now(), files: Object.assign({}, files) }).slice(-30);
+    sessionMem[id] = all[id];
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(all)); } catch (e) {}
+  };
 
   /* ---------- Progress helpers ---------- */
   function courseProgress(c) {
@@ -38,17 +61,49 @@ const App = (() => {
     $("#streak").textContent = "🔥 " + Store.streak();
   }
 
+  /* ---------- Account (Google sign-in) ---------- */
+  function renderAuth() {
+    const box = $("#auth"), C = window.Cloud;
+    if (!C || !C.enabled) { box.innerHTML = ""; return; }
+    const u = C.user;
+    box.innerHTML = u
+      ? `<button class="avatar-btn" id="avatar" aria-haspopup="menu" aria-expanded="false" aria-controls="auth-menu" title="${U.esc(u.name)}">${u.photo ? `<img src="${U.esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : U.esc(u.name.charAt(0).toUpperCase())}</button>
+        <div class="auth-menu" id="auth-menu" hidden>
+          <div class="auth-who"><strong>${U.esc(u.name)}</strong><small>${U.esc(u.email)}</small></div>
+          <a href="#/projects">📁 My projects</a>
+          <a href="#/progress">📈 My progress</a>
+          <button id="signout">Sign out</button>
+        </div>`
+      : `<button class="btn sm primary" id="signin" title="Sign in with Google to sync progress and save projects">Sign in</button>`;
+    if (!u) { $("#signin").addEventListener("click", () => C.signIn()); return; }
+    const btn = $("#avatar"), menu = $("#auth-menu");
+    const show = (open) => { menu.hidden = !open; btn.setAttribute("aria-expanded", open); };
+    btn.addEventListener("click", () => show(menu.hidden));
+    menu.addEventListener("click", (e) => { if (e.target.closest("a, button")) show(false); });
+    $("#signout").addEventListener("click", () => C.signOut());
+  }
+  const signInPrompt = (text) => `<div class="empty-card"><p>${text}</p><button class="btn primary" data-signin>Sign in with Google</button></div>`;
+  const bindSignIn = (root) => root.querySelectorAll("[data-signin]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); cloudReady().then((C) => C.signIn()); }));
+
   /* ---------- Sidebar ---------- */
-  function renderSidebar(ctx = {}) {
+  // Main links; Teach only shows for approved teachers
+  function topNav() {
     const route = location.hash || "#/";
     const links = [
       ["#/", "🏠", "Home"],
       ["#/playground", "🧪", "Playground"],
+      ["#/projects", "📁", "My Projects"],
+      ["#/classes", "🏫", "Classes"],
+      ...(window.Cloud && window.Cloud.teacher ? [["#/teach", "🧑‍🏫", "Teach"]] : []),
       ["#/practice", "🎯", "Practice"],
       ["#/quiz", "🧠", "Quizzes & Exams"],
       ["#/progress", "📈", "My Progress"],
     ];
-    let html = `<div class="nav-group">${links.map(([h, i, t]) => `<a class="nav-link ${route === h || (h !== "#/" && route.startsWith(h)) ? "active" : ""}" href="${h}" title="${t}"><span>${i}</span><span class="nav-label">${t}</span></a>`).join("")}</div>`;
+    return `<div class="nav-group">${links.map(([h, i, t]) => `<a class="nav-link ${route === h || (h !== "#/" && route.startsWith(h)) ? "active" : ""}" href="${h}" title="${t}"><span>${i}</span><span class="nav-label">${t}</span></a>`).join("")}</div>`;
+  }
+
+  function renderSidebar(ctx = {}) {
+    let html = topNav();
     if (ctx.course) {
       const c = ctx.course;
       html += `<div class="nav-group"><div class="nav-title">${U.esc(c.title)}</div>` +
@@ -126,7 +181,7 @@ const App = (() => {
           <div class="feature"><div class="ico">🎯</div><h4>Auto-graded challenges</h4><p>Write code to pass real tests. Hints and solutions when you're stuck.</p></div>
           <div class="feature"><div class="ico">🧠</div><h4>Quizzes & exams</h4><p>Quick checks in every lesson plus a final exam for each course.</p></div>
           <div class="feature"><div class="ico">🎛️</div><h4>Visual explorers</h4><p>Play with Flexbox, Grid, the box model, the DOM and Next.js routing.</p></div>
-          <div class="feature"><div class="ico">🏆</div><h4>XP, levels & streaks</h4><p>Your progress is saved in this browser automatically.</p></div>
+          <div class="feature"><div class="ico">🏆</div><h4>XP, levels & streaks</h4><p>Progress saves automatically. Sign in with Google to keep it on every device.</p></div>
         </div>
       </div>`;
   }
@@ -295,40 +350,424 @@ const App = (() => {
     react: { js: "function Counter() {\n  const [count, setCount] = useState(0);\n  return (\n    <div style={{ fontFamily: 'system-ui', padding: 20 }}>\n      <h1>Count: {count}</h1>\n      <button onClick={() => setCount(count + 1)}>+1</button>\n    </div>\n  );\n}\n\nfunction App() {\n  return <Counter />;\n}" },
     node: { js: "const express = require('express');\nconst app = express();\napp.use(express.json());\n\napp.get('/api/hello', (req, res) => {\n  res.json({ message: 'Hello from the server!' });\n});\n\napp.listen(3000, async () => {\n  console.log('Server running on port 3000');\n  // request() simulates an HTTP client calling your server\n  const res = await request('/api/hello');\n  console.log(res.status, res.body);\n});" },
   };
+  // New pens start completely empty
+  const BLANK = { html: "", css: "", js: "" };
+  const modeLabel = (p) => U.esc((MODE_INFO[p.mode] || {}).label || p.mode) + (p.libs || []).map((l) => Sandbox.CSS_LIBS[l] ? " · " + U.esc(Sandbox.CSS_LIBS[l].label) : "").join("");
+  const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  // Destructive buttons need a second click: the first one swaps in a warning
+  function confirmClick(btn, warning, action) {
+    let armed = false;
+    btn.addEventListener("click", async () => {
+      if (!armed) { armed = true; btn.textContent = warning; return; }
+      btn.disabled = true;
+      try { await action(); } catch (e) { console.warn("[cloud]", e); btn.disabled = false; U.toast("Something went wrong. Please try again.", "bad"); }
+    });
+  }
+  // Firestore refuses reads it has no rule for, which usually means firestore.rules isn't published yet
+  const loadError = (e, what) => e && e.code === "permission-denied"
+    ? `Couldn't load ${what}: the database refused access. Publish the latest <code>firestore.rules</code> in the Firebase console.`
+    : `Couldn't load ${what}. Check your connection and refresh.`;
+  const centerNote = (icon, title, text, actions = "") => `<div class="container" style="text-align:center;padding-top:60px"><div style="font-size:3rem">${icon}</div><h1>${title}</h1><p style="color:var(--muted)">${text}</p><div class="hero-actions" style="justify-content:center">${actions}</div></div>`;
+
   function playgroundPage(mode, framework) {
     renderSidebar();
-    let files = pendingPlayground && pendingPlayground.files;
-    mode = (pendingPlayground && pendingPlayground.mode) || mode || "web";
-    if (pendingPlayground) framework = (pendingPlayground.libs || [])[0] || "";
+    const pending = pendingPlayground;
     pendingPlayground = null;
+    let files = pending && pending.files;
+    // A pen is saved in Firestore (has an id) or new inside one of your projects (projectId only); null = the local scratchpad
+    let pen = (pending && pending.pen) || null;
+    mode = (pending && pending.mode) || mode || "web";
+    if (pending) framework = (pending.libs || [])[0] || "";
     if (framework === undefined) framework = Prefs.get("pgFramework") || "";
     if (mode !== "web") framework = "";
     if (!files) { try { files = JSON.parse(localStorage.getItem("codeflow-pg-" + mode)); } catch (e) {} }
     files = files || TEMPLATES[mode];
+    const C = window.Cloud;
+    const mine = !!pen && !!C && !!C.user && pen.ownerId === C.user.uid;
+    const inProject = mine && !!pen.projectId;
+    const back = pen ? (inProject && { hash: "#/projects/" + encodeURIComponent(pen.projectId), title: "project" }) : playgroundBack;
     main.innerHTML = `
       <div class="container wide">
         <div class="pg-heading">
-          ${playgroundBack ? `<a class="back-btn" id="pg-back" href="${playgroundBack.hash}" title="Back to ${U.esc(playgroundBack.title)}" aria-label="Back to lesson: ${U.esc(playgroundBack.title)}">←</a>` : ""}
-          <h1 class="lesson-title">🧪 Playground</h1>
+          ${back ? `<a class="back-btn" id="pg-back" href="${back.hash}" title="Back to ${U.esc(back.title)}" aria-label="Back to ${pen ? "project" : "lesson: " + U.esc(back.title)}">←</a>` : ""}
+          <h1 class="lesson-title">${pen ? (pen.id ? "🖊️ Pen" : "🖊️ New pen") : "🧪 Playground"}</h1>
         </div>
-        <p class="lesson-sub">A scratchpad for experiments. Your code is saved in this browser per mode.</p>
-        <div class="filters">${Object.keys(MODE_INFO).map((m) => `<button class="filter ${m === mode ? "active" : ""}" data-m="${m}">${MODE_INFO[m].label}</button>`).join("")}
+        <p class="lesson-sub">${!pen ? "A scratchpad for experiments. Your code is saved in this browser per mode. Save it as a pen in one of your projects to keep it in your account."
+          : inProject ? (pen.id ? "Saved in your project. Press Save (⌘/Ctrl + S) to keep your changes." : "A blank pen. Press Save (⌘/Ctrl + S) to add it to your project.")
+          : `A public pen${pen.ownerName ? " by " + U.esc(pen.ownerName) : ""}. Save a copy into one of your projects to keep your own version.`}</p>
+        ${C && !C.enabled ? "" : `<div class="pj-bar">
+          <input class="pj-title" id="pj-title" maxlength="100" placeholder="Untitled pen" aria-label="Pen title" value="${U.esc(pen ? pen.title || "" : "")}">
+          ${inProject ? "" : `<select class="pj-select" id="pj-project" aria-label="Project to save into"><option value="">${C && C.user ? "Loading projects…" : "Sign in to choose a project"}</option></select>`}
+          <label class="pj-public" title="Anyone with the link can view (but not change) this pen"><input type="checkbox" id="pj-public"${mine && pen.public ? " checked" : ""}> Public link</label>
+          <span class="pj-status" id="pj-status" aria-live="polite"></span>
+          <button class="btn sm" id="pj-share"${mine && pen.id && pen.public ? "" : " hidden"}>🔗 Copy link</button>
+          ${mine && pen.id ? '<button class="btn sm ghost" id="pj-changes" title="Compare your code with any save, and revert to it">⎇ Changes</button><button class="btn sm ghost" id="pj-history" title="Every saved version of this pen">🕘 History</button>' : ""}
+          <button class="btn sm primary" id="pj-save" title="Save to your account (⌘/Ctrl + S)">${pen && pen.id && !mine ? "⑂ Save a copy" : "💾 Save"}</button>
+        </div>`}
+        <div class="filters">${pen ? `<span class="tag">${U.esc(MODE_INFO[mode].label)}</span>` : Object.keys(MODE_INFO).map((m) => `<button class="filter ${m === mode ? "active" : ""}" data-m="${m}">${MODE_INFO[m].label}</button>`).join("")}
           <span style="flex:1"></span>
           ${mode === "web" ? `<label class="pg-framework">Framework <select id="framework">${[["", "None"], ...Object.entries(Sandbox.CSS_LIBS).map(([k, v]) => [k, v.label])].map(([k, t]) => `<option value="${k}"${k === framework ? " selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
-          <button class="btn sm ghost" id="tmpl">Load example</button></div>
+          ${pen ? "" : '<button class="btn sm ghost" id="tmpl">Load example</button>'}</div>
         <div id="pgbox"></div>
         ${mode === "node" ? `<div class="callout info block"><span class="ci">ℹ️</span><div class="prose"><p>This is a <strong>simulated</strong> Node runtime in your browser. Available modules: <code>fs</code> (in-memory), <code>path</code>, <code>events</code>, <code>http</code>, <code>express</code>, <code>os</code>, <code>util</code>, <code>crypto</code>. Call <code>request(url, { method, body })</code> to send a fake HTTP request to your server.</p></div></div>` : ""}
         ${mode === "react" ? `<div class="callout info block"><span class="ci">ℹ️</span><div class="prose"><p>Define a component named <code>App</code> and it renders automatically. Hooks like <code>useState</code> and <code>useEffect</code> are available globally; <code>import</code> lines are ignored.</p></div></div>` : ""}
       </div>`;
-    const pg = new Playground(Object.assign({ mode, title: MODE_INFO[mode].label + " playground", height: 520, libs: framework ? [framework] : [] }, files));
+    const pg = new Playground(Object.assign({ mode, title: (pen ? "" : MODE_INFO[mode].label + " ") + (pen ? (pen.title || "Untitled pen") : "playground"), height: 520, libs: framework ? [framework] : [],
+      explorer: !!pen, folder: pen && (pen.title || "Untitled pen"), focusMode: true, copyable: false }, files));
     $("#pgbox").appendChild(pg.el);
-    const persist = () => { try { localStorage.setItem("codeflow-pg-" + mode, JSON.stringify(pg.collect())); } catch (e) {} };
+    const titleEl = $("#pj-title"), publicEl = $("#pj-public"), statusEl = $("#pj-status"), projectEl = $("#pj-project");
+    // What's in the pen as last saved, so we can tell when there are unsaved changes
+    const snapshot = () => JSON.stringify([pg.collect(), titleEl ? titleEl.value.trim() : "", publicEl ? publicEl.checked : false, framework]);
+    let saved = pen && pen.id ? snapshot() : JSON.stringify([BLANK, "", false, framework]);
+    const dirty = () => !!pen && snapshot() !== saved;
+    // History (your own saved pens): the files as last saved mark changes with "M", and every save is a version
+    if (pen && !pen.savedFiles) pen.savedFiles = pen.id ? Object.assign({}, files) : Object.assign({}, BLANK);
+    if (pen) pg.setBaseline(pen.savedFiles);
+    const keepsHistory = !!(pen && pen.id && mine);
+    let versions = [], shownDirty = null, historyError = "";
+    const when = (t) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const restore = (v) => {
+      pg.setFiles(Object.assign({}, BLANK, v.files));
+      pg.run();
+      persist();
+      U.toast("Version restored. Press Save to keep it.", "ok");
+    };
+    // Code Diff Viewer: your code against any save. With unsaved edits it starts at the last save,
+    // otherwise at the save before it, so you can still see (and undo) what the last save changed.
+    const openChanges = () => {
+      const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+      const bases = sessionSnaps(pen.id).slice().reverse()
+        .map((s) => ({ group: "This session", label: (s.kind === "opened" ? "When you opened it · " : "Saved · ") + clock(s.at), files: s.files }))
+        .concat(versions.map((v, i) => ({ group: "Saved versions", label: when(v.savedAt) + (i === 0 ? " (last save)" : ""), files: v.files })));
+      if (!bases.length) bases.push({ label: "Last save", files: pen.savedFiles });
+      // Start at the newest snapshot that differs from your code: the last save if you have edits,
+      // otherwise the one before it, so what you just saved is still there to see and undo
+      const cur = pg.collect();
+      const base = Math.max(0, bases.findIndex((b) => ["html", "css", "js"].some((k) => ((b.files || {})[k] || "") !== (cur[k] || ""))));
+      Viewers.changes({
+        mode, bases, base, right: cur,
+        onRevert: (k, text) => { pg.setFiles({ [k]: text }); pg.run(); persist(); },
+        onSave: () => save(),
+      });
+    };
+    // Version History: every save, newest first
+    const openHistory = (i = 0) => Viewers.history({
+      mode, title: titleEl.value.trim() || pen.title, versions, selected: i,
+      onRestore: restore,
+      onClear: async () => { await window.Cloud.clearVersions(pen.id); versions = []; renderTimeline(true); },
+    });
+    const renderTimeline = (force) => {
+      if (!keepsHistory) return;
+      const d = dirty();
+      if (!force && d === shownDirty) return;
+      shownDirty = d;
+      pg.setTimeline((d ? [{ label: "Unsaved changes", sub: "Open the diff viewer", current: true, onClick: openChanges }] : [])
+        .concat(versions.map((v, i) => ({ label: when(v.savedAt), sub: i === 0 ? "Latest save" : "", onClick: () => openHistory(i) }))),
+        historyError || "Each time you save, a version appears here");
+    };
+    const loadVersions = async () => {
+      try { versions = await window.Cloud.listVersions(pen.id); historyError = ""; }
+      catch (e) {
+        console.warn("[cloud] history failed", e);
+        historyError = e.code === "permission-denied" ? "History is blocked: publish the latest firestore.rules in Firebase" : "Couldn't load the history";
+      }
+      renderTimeline(true);
+    };
+    if (keepsHistory) { pg.setTimeline([], "Loading…"); loadVersions(); }
+    if (keepsHistory && !sessionSnaps(pen.id).length) addSessionSnap(pen.id, "opened", pen.savedFiles);
+    const persist = () => {
+      if (pen) { if (statusEl) statusEl.textContent = dirty() ? "Unsaved changes" : ""; renderTimeline(); return; }
+      try { localStorage.setItem("codeflow-pg-" + mode, JSON.stringify(pg.collect())); } catch (e) {}
+    };
+    // Re-render with the same pen and edits, e.g. after switching framework or saving a new pen
+    const reopen = (fw) => { pendingPlayground = { mode, files: pg.collect(), libs: fw ? [fw] : [], pen: pen && Object.assign({}, pen, { title: titleEl.value.trim(), public: publicEl.checked }) }; playgroundPage(); };
+    // Fill the "save into" menu with your projects (newest first)
+    const fillProjects = async () => {
+      const C = await cloudReady();
+      if (!projectEl || !projectEl.isConnected || !C.user) return;
+      const list = await C.listProjects().catch(() => []);
+      projectEl.innerHTML = list.length
+        ? list.map((p) => `<option value="${U.esc(p.id)}">📁 ${U.esc(p.title)}</option>`).join("")
+        : `<option value="__new">📁 New project: My pens</option>`;
+    };
+    if (projectEl) fillProjects();
     pg.el.addEventListener("keyup", persist);
     pg.el.addEventListener("click", persist);
     main.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => { persist(); playgroundPage(b.dataset.m); }));
-    if ($("#framework")) $("#framework").addEventListener("change", (e) => { persist(); Prefs.set("pgFramework", e.target.value); playgroundPage(mode, e.target.value); });
-    if ($("#pg-back")) $("#pg-back").addEventListener("click", () => { persist(); restoreScroll = playgroundBack.scroll; });
-    $("#tmpl").addEventListener("click", () => { pg.setFiles(Object.assign({ html: "", css: "", js: "" }, TEMPLATES[mode])); pg.run(); persist(); });
+    if ($("#framework")) $("#framework").addEventListener("change", (e) => {
+      if (pen) return reopen(e.target.value);
+      Prefs.set("pgFramework", e.target.value);
+      persist(); playgroundPage(mode, e.target.value);
+    });
+    const save = async () => {
+      const C = await cloudReady();
+      if (!C.enabled) return U.toast("Saving pens isn't set up on this site yet");
+      if (!C.user) { await C.signIn(); if (!C.user) return; await fillProjects(); }
+      const btn = $("#pj-save");
+      if (!btn || btn.disabled) return;
+      const own = !!pen && pen.ownerId === C.user.uid && !!pen.projectId;
+      let projectId = own ? pen.projectId : projectEl && projectEl.value;
+      if (!projectId) { await fillProjects(); projectId = projectEl && projectEl.value; }
+      if (!projectId) return U.toast("Choose a project to save into");
+      if (pen && pen.id && own && !dirty()) { statusEl.textContent = "No changes to save"; return; }
+      btn.disabled = true;
+      statusEl.textContent = "Saving…";
+      try {
+        if (projectId === "__new") projectId = await C.createProject("My pens");
+        const data = { id: pen && pen.id, ownerId: pen && pen.ownerId, projectId, title: titleEl.value.trim() || "Untitled pen", mode, libs: framework ? [framework] : [], files: Object.assign({}, pg.collect()), public: publicEl.checked };
+        const id = await C.savePen(data);
+        if (!pen || id !== pen.id) {
+          // New pen (or a copy of someone else's): give it its own address without reloading the page
+          const copied = !!(pen && pen.id);
+          if (pen && pen.savedFiles) addSessionSnap(id, "opened", pen.savedFiles);
+          addSessionSnap(id, "saved", data.files);
+          pen = Object.assign(data, { id, ownerId: C.user.uid, ownerName: C.user.name, savedFiles: data.files });
+          history.replaceState(null, "", "#/pen/" + id);
+          U.toast(copied ? "Saved a copy to your project" : "Pen saved", "ok");
+          return reopen(framework);
+        }
+        Object.assign(pen, data, { savedFiles: data.files });
+        addSessionSnap(pen.id, "saved", data.files);
+        saved = snapshot();
+        pg.setBaseline(data.files);
+        loadVersions();
+        statusEl.textContent = "Saved ✓";
+        $("#pj-share").hidden = !pen.public;
+      } catch (e) {
+        console.warn("[cloud] save failed", e);
+        statusEl.textContent = "";
+        U.toast(saveError(e), "bad");
+      } finally { btn.disabled = false; }
+    };
+    if (titleEl) {
+      $("#pj-save").addEventListener("click", save);
+      titleEl.addEventListener("input", () => {
+        const folder = pg.el.querySelector(".fx-folder");
+        if (folder) folder.lastChild.textContent = titleEl.value.trim() || "Untitled pen";
+        persist();
+      });
+      titleEl.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      publicEl.addEventListener("change", persist);
+      $("#pj-share").addEventListener("click", () => U.copy(penLink(pen.id)));
+      if ($("#pj-changes")) $("#pj-changes").addEventListener("click", openChanges);
+      if ($("#pj-history")) $("#pj-history").addEventListener("click", () => openHistory(0));
+      saveShortcut = save;
+    }
+    leaveWarning = dirty;
+    if ($("#pg-back") && !pen) $("#pg-back").addEventListener("click", () => { persist(); restoreScroll = playgroundBack.scroll; });
+    if ($("#tmpl")) $("#tmpl").addEventListener("click", () => { pg.setFiles(Object.assign({}, BLANK, TEMPLATES[mode])); pg.run(); persist(); });
+  }
+
+  /* ---------- Save a lesson playground's code as a pen ---------- */
+  // Dialog: name the pen, pick one of your projects (or name a new one), save
+  // What to tell someone whose save failed, by the Firestore error code
+  function saveError(err) {
+    const code = (err && err.code) || "";
+    if (code === "timeout" || code === "unavailable") return "Couldn't save: the server didn't answer. Check your internet connection. If it still fails, the site's free daily Firebase limit may be used up (it resets each day).";
+    if (code === "permission-denied") return "Firebase refused the save (permission denied). The site owner needs to publish the latest firestore.rules.";
+    if (code === "unauthenticated") return "Your sign-in has expired. Sign out and in again, then save.";
+    return "Couldn't save the pen" + (code ? " (" + code + ")" : "") + ". Please try again.";
+  }
+
+  async function copyToProject(pg) {
+    const C = await cloudReady();
+    if (!C.enabled) return U.toast("Saving pens isn't set up on this site yet");
+    if (!C.user) { await C.signIn(); if (!C.user) return; }
+    let projects;
+    try { projects = await C.listProjects(); } catch (e) { console.warn("[cloud] list failed", e); return U.toast("Couldn't load your projects", "bad"); }
+    const overlay = U.el(`<div class="stp-overlay"><form class="stp-dialog" role="dialog" aria-modal="true" aria-labelledby="stp-h">
+        <h3 id="stp-h">📁 Save to a project</h3>
+        <label>Pen name<input class="pj-title" name="penTitle" maxlength="100" value="${U.esc(pg.opts.penName || "Untitled pen")}"></label>
+        <label>Project<select class="pj-select" name="project">
+          ${projects.map((p) => `<option value="${U.esc(p.id)}">📁 ${U.esc(p.title)}</option>`).join("")}
+          <option value="__new"${projects.length ? "" : " selected"}>＋ New project…</option>
+        </select></label>
+        <label class="stp-new"${projects.length ? " hidden" : ""}>New project name<input class="pj-title" name="newName" maxlength="100" placeholder="e.g. HTML practice"></label>
+        <div class="stp-actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary">Save</button></div>
+      </form></div>`);
+    document.body.appendChild(overlay);
+    const form = overlay.querySelector("form"), select = form.project, newRow = form.querySelector(".stp-new");
+    const back = document.activeElement;
+    const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey, true); if (back && back.focus) back.focus(); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.addEventListener("keydown", onKey, true);
+    overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
+    overlay.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
+    select.addEventListener("change", () => { newRow.hidden = select.value !== "__new"; if (!newRow.hidden) form.newName.focus(); });
+    form.penTitle.focus();
+    form.penTitle.select();
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector(".btn.primary");
+      btn.disabled = true;
+      btn.textContent = "Saving…";
+      try {
+        let projectId = select.value, projectTitle = select.selectedOptions[0].textContent.replace(/^📁 /, "");
+        if (projectId === "__new") {
+          projectTitle = form.newName.value.trim() || "Untitled project";
+          projectId = await C.createProject(projectTitle);
+        }
+        const files = pg.collect();
+        const id = await C.savePen({
+          projectId, title: form.penTitle.value.trim() || "Untitled pen", mode: pg.mode, libs: pg.mode === "web" ? pg.opts.libs || [] : [],
+          files: { html: files.html, css: files.css, js: files.js }, public: false,
+        });
+        form.innerHTML = `<h3>✓ Saved</h3><p class="muted-note">“${U.esc(form.penTitle.value.trim() || "Untitled pen")}” is now in 📁 ${U.esc(projectTitle)}.</p>
+          <div class="stp-actions"><button type="button" class="btn ghost" data-close>Done</button><a class="btn primary" href="#/pen/${encodeURIComponent(id)}">Open pen →</a></div>`;
+        form.querySelector("[data-close]").addEventListener("click", close);
+        form.querySelector("a").addEventListener("click", close);
+        form.querySelector("a").focus();
+      } catch (err) {
+        console.warn("[cloud] copy to project failed", err);
+        btn.disabled = false;
+        btn.textContent = "Save";
+        U.toast(saveError(err), "bad");
+      }
+    });
+  }
+
+  /* ---------- Projects (folders of pens) ---------- */
+  // Shared start for the cloud pages: resolves to Cloud when signed in, otherwise shows why not and resolves to null
+  async function signedInCloud(hash, what) {
+    const C = await cloudReady();
+    if (location.hash !== hash) return null;
+    if (!C.enabled) { main.innerHTML = centerNote("📁", "Projects aren't available", "Saving projects isn't set up on this site yet."); return null; }
+    if (!C.user) { main.innerHTML = centerNote("📁", "Sign in to see your projects", what, '<button class="btn primary" data-signin>Sign in with Google</button>'); bindSignIn(main); return null; }
+    return C;
+  }
+
+  async function projectsPage() {
+    renderSidebar();
+    const hash = location.hash;
+    main.innerHTML = `<div class="container"><h1 class="lesson-title">📁 My projects</h1><p class="muted-note">Loading…</p></div>`;
+    const C = await signedInCloud(hash, "Projects are folders of pens: playgrounds saved to your account that you can open on any device.");
+    if (!C) return;
+    let list = [], pens = [], error = null;
+    try { [list, pens] = await Promise.all([C.listProjects(), C.listPens()]); } catch (e) { console.warn("[cloud] list failed", e); error = e; }
+    if (location.hash !== hash) return;
+    const count = (id) => pens.filter((p) => p.projectId === id).length;
+    main.innerHTML = `
+      <div class="container">
+        <h1 class="lesson-title">📁 My projects</h1>
+        <p class="lesson-sub">Each project is a folder of pens. A pen is one playground (Web, JavaScript, React or Node) saved to your account.</p>
+        <form class="pj-new" id="new-project">
+          <input class="pj-title" id="new-title" maxlength="100" placeholder="New project name, e.g. Portfolio" aria-label="New project name">
+          <button class="btn primary">+ New project</button>
+        </form>
+        ${error ? `<div class="empty-card"><p>${loadError(error, "your projects")}</p></div>` : list.length ? `<table class="list-table"><thead><tr><th>Project</th><th>Pens</th><th>Updated</th><th></th></tr></thead><tbody>
+          ${list.map((p) => `<tr data-id="${U.esc(p.id)}" data-count="${count(p.id)}">
+            <td><a href="#/projects/${encodeURIComponent(p.id)}"><strong>📁 ${U.esc(p.title)}</strong></a></td>
+            <td>${count(p.id)}</td>
+            <td>${shortDate(p.updatedAt)}</td>
+            <td class="pj-actions"><button class="btn sm ghost" data-del style="color:var(--bad)">Delete</button></td>
+          </tr>`).join("")}
+          </tbody></table>`
+        : `<div class="empty-card"><p>No projects yet. Name one above to create it, then add pens inside.</p></div>`}
+      </div>`;
+    $("#new-project").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button");
+      btn.disabled = true;
+      try { location.hash = "#/projects/" + encodeURIComponent(await C.createProject($("#new-title").value.trim() || "Untitled project")); }
+      catch (err) { console.warn("[cloud] create failed", err); btn.disabled = false; U.toast("Couldn't create the project" + (err.code ? " (" + err.code + ")" : ""), "bad"); }
+    });
+    main.querySelectorAll("tr[data-id]").forEach((row) => {
+      const n = +row.dataset.count;
+      confirmClick(row.querySelector("[data-del]"), n ? `Delete it and ${n} pen${n === 1 ? "" : "s"}?` : "Click again to delete", async () => {
+        await C.deleteProject(row.dataset.id); row.remove(); U.toast("Project deleted");
+      });
+    });
+  }
+
+  // #/projects/{id}: one project and its pens
+  async function projectPage(id) {
+    renderSidebar();
+    const hash = location.hash;
+    main.innerHTML = `<div class="container"><div class="crumbs"><a href="#/projects">My projects</a></div><p class="muted-note">Loading…</p></div>`;
+    const C = await signedInCloud(hash, "Sign in with Google to open this project.");
+    if (!C) return;
+    let p, pens, error = null;
+    try { [p, pens] = await Promise.all([C.getProject(id), C.listPens()]); } catch (e) { console.warn("[cloud] load failed", e); error = e; }
+    if (location.hash !== hash) return;
+    if (!p) { main.innerHTML = centerNote("🔒", error ? "Couldn't open this project" : "Project not found", error ? loadError(error, "this project") : "It may have been deleted.", '<a class="btn" href="#/projects">My projects</a>'); return; }
+    const list = (pens || []).filter((x) => x.projectId === id);
+    main.innerHTML = `
+      <div class="container">
+        <div class="crumbs"><a href="#/projects">My projects</a> / <span>${U.esc(p.title)}</span></div>
+        <div class="pj-head"><h1 class="lesson-title" id="pj-name">📁 ${U.esc(p.title)}</h1><button class="btn sm ghost" id="rename">✏️ Rename</button></div>
+        <div class="filters"><span class="muted-note" style="align-self:center">New pen:</span>
+          ${Object.keys(MODE_INFO).map((m) => `<a class="btn sm" href="#/projects/${encodeURIComponent(id)}/new/${m}">+ ${U.esc(MODE_INFO[m].label)}</a>`).join("")}</div>
+        ${list.length ? `<table class="list-table"><thead><tr><th>Pen</th><th>Type</th><th>Updated</th><th></th></tr></thead><tbody>
+          ${list.map((x) => `<tr data-id="${U.esc(x.id)}">
+            <td><a href="#/pen/${encodeURIComponent(x.id)}"><strong>${U.esc(x.title)}</strong></a>${x.public ? ' <span class="tag ok">Public</span>' : ""}</td>
+            <td>${modeLabel(x)}</td>
+            <td>${shortDate(x.updatedAt)}</td>
+            <td class="pj-actions">${x.public ? '<button class="btn sm ghost" data-copy>🔗 Link</button>' : ""}<button class="btn sm ghost" data-del style="color:var(--bad)">Delete</button></td>
+          </tr>`).join("")}
+          </tbody></table>`
+        : `<div class="empty-card"><p>No pens in this project yet. Pick a type above to start a blank one.</p></div>`}
+        <div class="pj-danger"><button class="btn sm ghost" id="del-project" style="color:var(--bad)">Delete project</button></div>
+      </div>`;
+    document.title = p.title + " · Codeflow Academy";
+    $("#rename").addEventListener("click", () => {
+      const h = $("#pj-name");
+      h.innerHTML = `<input class="pj-title pj-rename" maxlength="100" aria-label="Project name" value="${U.esc(p.title)}">`;
+      const input = h.querySelector("input");
+      input.focus(); input.select();
+      let done = false;
+      const finish = async (keep) => {
+        if (done) return;
+        done = true;
+        const title = input.value.trim();
+        if (keep && title && title !== p.title) {
+          try { await C.renameProject(id, title); p.title = title; U.toast("Project renamed", "ok"); }
+          catch (e) { console.warn("[cloud] rename failed", e); U.toast("Couldn't rename the project", "bad"); }
+        }
+        h.textContent = "📁 " + p.title;
+        main.querySelector(".crumbs span").textContent = p.title;
+      };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); });
+      input.addEventListener("blur", () => finish(true));
+    });
+    main.querySelectorAll("tr[data-id]").forEach((row) => {
+      const copy = row.querySelector("[data-copy]");
+      if (copy) copy.addEventListener("click", () => U.copy(penLink(row.dataset.id)));
+      confirmClick(row.querySelector("[data-del]"), "Click again to delete", async () => { await C.deletePen(row.dataset.id); row.remove(); U.toast("Pen deleted"); });
+    });
+    confirmClick($("#del-project"), list.length ? `Click again: deletes ${list.length} pen${list.length === 1 ? "" : "s"} too` : "Click again to delete", async () => {
+      await C.deleteProject(id); U.toast("Project deleted"); location.hash = "#/projects";
+    });
+  }
+
+  // #/projects/{id}/new/{mode}: a blank pen that's saved into that project
+  async function newPenPage(projectId, mode) {
+    if (!MODE_INFO[mode]) return notFound();
+    renderSidebar();
+    window.scrollTo(0, 0);
+    main.innerHTML = `<div class="container"><p class="muted-note">Loading…</p></div>`;
+    const C = await signedInCloud(location.hash, "Sign in with Google to add pens to your projects.");
+    if (!C) return;
+    pendingPlayground = { mode, files: Object.assign({}, BLANK), libs: [], pen: { projectId, ownerId: C.user.uid } };
+    playgroundPage();
+  }
+
+  // #/pen/{id}: open a saved pen (yours, or someone's public one)
+  async function penPage(id) {
+    renderSidebar();
+    main.innerHTML = `<div class="container"><p class="muted-note">Loading pen…</p></div>`;
+    const hash = location.hash;
+    const C = await cloudReady();
+    const p = C.enabled ? await C.getPen(id).catch(() => null) : null;
+    if (location.hash !== hash) return;
+    if (!p) {
+      main.innerHTML = centerNote("🔒", "Pen not found", `It may have been deleted, or it's private${C.user ? "" : ". If it's yours, sign in to open it"}.`,
+        (C.enabled && !C.user ? '<button class="btn primary" data-signin>Sign in with Google</button>' : "") + '<a class="btn" href="#/playground">Open playground</a>');
+      bindSignIn(main);
+      return;
+    }
+    pendingPlayground = { mode: p.mode, files: p.files, libs: p.libs, pen: p };
+    playgroundPage();
+    document.title = p.title + " · Codeflow Academy";
   }
 
   /* ---------- Progress ---------- */
@@ -361,8 +800,14 @@ const App = (() => {
           <label class="btn" style="cursor:pointer">⬆ Import progress<input type="file" accept=".json" id="import" hidden></label>
           <button class="btn ghost" id="reset" style="color:var(--bad)">Reset all progress</button>
         </div>
-        <p style="color:var(--muted);font-size:.88rem;margin-top:10px">Progress is stored only in this browser. Export it to move to another device.</p>
+        <p class="muted-note" style="margin-top:10px">${(() => {
+          const C = window.Cloud;
+          if (C && C.user) return `Synced to your Google account (${U.esc(C.user.email || C.user.name)}), so it follows you to any device you sign in on.`;
+          if (C && C.enabled) return `Progress is stored in this browser. <a href="#" data-signin>Sign in with Google</a> to keep it in your account and sync it across devices.`;
+          return "Progress is stored only in this browser. Export it to move to another device.";
+        })()}</p>
       </div>`;
+    bindSignIn(main);
     $("#export").addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([JSON.stringify(Store.data, null, 2)], { type: "application/json" }));
@@ -394,6 +839,8 @@ const App = (() => {
     sidebar.classList.remove("open");
     const [p0, p1, p2, p3] = parts;
     if (p0 !== "playground") playgroundBack = null;
+    saveShortcut = leaveWarning = null;
+    Teach.leave();
     if (!p0) home();
     else if (p0 === "course") coursePage(p1);
     else if (p0 === "lesson") lessonPage(p1, p2, p3 != null ? +p3 : null);
@@ -401,6 +848,9 @@ const App = (() => {
     else if (p0 === "quiz") p1 ? examPage(p1) : quizIndex();
     else if (p0 === "playground") playgroundPage(p1);
     else if (p0 === "progress") progressPage();
+    else if (p0 === "projects") !p1 ? projectsPage() : p2 === "new" ? newPenPage(p1, p3) : projectPage(p1);
+    else if (p0 === "pen" && p1) penPage(p1);
+    else if (Teach.handles(p0)) Teach.route(parts);
     else notFound();
     if (restoreScroll != null) { window.scrollTo(0, restoreScroll); restoreScroll = null; }
     else if (p3 == null) window.scrollTo(0, 0);
@@ -487,18 +937,62 @@ const App = (() => {
     sync();
   }
 
+  // Pages that only display progress can be redrawn safely when it changes underneath them
+  function showsProgressOnly() {
+    const [p0, p1] = location.hash.slice(1).split("/").filter(Boolean);
+    return !p0 || p0 === "course" || p0 === "practice" || p0 === "progress" || (p0 === "quiz" && !p1);
+  }
+
+  function setupCloud() {
+    window.addEventListener("auth", () => {
+      renderAuth();
+      if (!window.Cloud.enabled) document.querySelectorAll(".pj-bar").forEach((b) => b.remove());
+      const h = location.hash;
+      if (h === "#/progress" || (h.startsWith("#/projects") && !h.includes("/new/")) || /^#\/(classes|teach|assignment)/.test(h)) { restoreScroll = window.scrollY; route(); }
+      else updateNav();
+    });
+    // Progress merged in from another device, or cleared on sign-out
+    window.addEventListener("progress", (e) => {
+      const src = e.detail && e.detail.source;
+      if ((src === "remote" || src === "signout") && showsProgressOnly()) { restoreScroll = window.scrollY; route(); }
+    });
+    document.addEventListener("click", (e) => {
+      const menu = $("#auth-menu");
+      if (menu && !menu.hidden && !e.target.closest("#auth")) { menu.hidden = true; $("#avatar").setAttribute("aria-expanded", "false"); }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (saveShortcut && (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); saveShortcut(); }
+    }, true);
+    window.addEventListener("beforeunload", (e) => { if (leaveWarning && leaveWarning()) e.preventDefault(); });
+  }
+
   function init() {
     setupTheme();
     setupSearch();
     updateTop();
+    setupCloud();
     window.addEventListener("progress", updateTop);
     window.addEventListener("hashchange", route);
     setupMenu();
     route();
   }
 
+  // The top sidebar links depend on who's signed in (Teach is for teachers); refresh just them
+  function updateNav() {
+    const group = sidebar.querySelector(".nav-group");
+    if (group) group.outerHTML = topNav();
+  }
+
   return {
     init,
+    copyToProject,
+    // Used by js/teach.js
+    renderSidebar: () => renderSidebar(),
+    cloudReady,
+    bindSignIn,
+    centerNote,
+    confirmClick,
+    shortDate,
     openPlayground(mode, files, libs) {
       pendingPlayground = { mode, files, libs };
       const [p0, cid, lid] = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);

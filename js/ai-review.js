@@ -85,5 +85,5 @@ Levels: low 0-39, medium 40-64, high 65-100.`;
     return { input, prompt: RUBRIC.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in input ? input[k] : m)) };
   }
 
-  return { build };
+  return { build, concepts };
 })();

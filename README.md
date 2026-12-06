@@ -12,6 +12,7 @@ An interactive full-stack web development course that runs entirely in the brows
 - Font Awesome 7.3 icons in every web and React playground, no setup: `<i class="fa-solid fa-heart"></i>`
 - A simulated Node.js runtime (`fs`, `path`, `events`, `http`, `express`, …) so backend lessons run in the browser
 - XP, levels, streaks and progress saved in `localStorage` (export/import on the Progress page)
+- Optional Google sign-in (Firebase): progress syncs across devices, and playgrounds can be saved as pens inside projects, with shareable public links
 - Dark/light theme, search (press `/`), mobile layout
 
 ## Running it
@@ -30,6 +31,9 @@ runtime used by React and Next.js lessons, and for Bootstrap/Tailwind. Without i
 index.html          App shell; loads libraries, engine and content
 css/style.css       All styling (design tokens at the top, light theme via [data-theme])
 js/core.js          Course registry, markdown renderer, utilities, progress store
+js/firebase-config.js  Firebase web config (null = cloud features off)
+js/cloud.js         Google sign-in, progress sync and saved projects (Firebase Auth + Firestore)
+firestore.rules     Security rules to paste into the Firebase console
 js/ai-check.js      AI check: scores challenge code against 5 style rules (fails at 65+)
 js/ai-review.js     Builds the same rubric as a prompt for an LLM second opinion
 js/sandbox.js       Runs learner code in a sandboxed iframe (web / js / react / node modes)
@@ -37,8 +41,75 @@ js/playground.js    Editor + live preview + console component
 js/blocks.js        Lesson block renderers: text, code, callout, quiz, challenge…
 js/widgets.js       Interactive visual explorers
 js/app.js           Router and pages (home, course, lesson, practice, exams, playground, progress)
+js/teach.js         Classes, challenge builder, assignments, grading, leaderboards, live games
+js/tutor.js         AI tutor in the browser: the "🤖 Explain" button on console errors
+api/tutor.js        AI tutor endpoint (Vercel function): quota check, prompt, Groq → Gemini → OpenRouter fallback
 content/*.js        One file per course — this is where lessons live
 ```
+
+## Google sign-in and saved projects (Firebase)
+
+Without a config the site works as before, with progress kept only in the browser. To turn it on:
+
+1. Create a project at https://console.firebase.google.com and add a **Web app**. Copy its config
+   object into `js/firebase-config.js`.
+2. **Authentication** → Sign-in method → enable **Google**. Under Settings → **Authorized domains**,
+   add `learn-fullstacks.vercel.app` (`localhost` is already there; add any other domain you serve from).
+3. **Firestore Database** → create a database → **Rules**: paste `firestore.rules` and Publish.
+
+Sign-in needs an `http(s)` address, so use `python3 -m http.server` locally rather than opening the file.
+
+What gets stored:
+
+- `users/{uid}`: the progress record (`Store.data`) and challenge drafts. The first time someone signs in
+  on a browser, the progress they made there as a guest is merged into their account, never overwritten.
+  Signing out clears it from that browser.
+- `projects/{id}`: projects, which are private folders of pens (title only).
+- `pens/{id}`: one playground each (title, mode, framework, files) inside a project. New pens start
+  blank. They're private unless **Public link** is ticked; anyone opening someone else's public pen can
+  save a copy into one of their own projects.
+
+## AI tutor
+
+Console errors in playgrounds get a **🤖 Explain** button. The tutor explains the error in plain English using
+only what the lessons up to that point have taught, and gives hints instead of the full fix. A **🤖 Ask tutor**
+button (bottom right) opens a chat for questions about the lesson or the code. The chat sees the lesson's text
+and the code of the playground the student ran last. The tutor is off in exams, assignments and live games.
+Students must be signed in, and each gets 30 questions a day (error explanations and chat messages together).
+
+The API keys stay on the server, in `api/tutor.js`, which runs as a Vercel function. It tries Groq first, then
+Gemini, then OpenRouter's free models, and switches when a provider is rate-limited or down. All three have free tiers.
+
+1. Get a free key at https://console.groq.com/keys. Optionally add backups from https://aistudio.google.com/apikey
+   and https://openrouter.ai/settings/keys.
+2. Vercel → your project → **Settings → Environment Variables**: add `GROQ_API_KEY`, and if you have them
+   `GEMINI_API_KEY` and `OPENROUTER_API_KEY`. Redeploy.
+3. Publish the updated `firestore.rules`: the `aiUsage` rule is what enforces the daily limit.
+
+Optional variables: `GROQ_MODEL` (default `openai/gpt-oss-120b`), `GEMINI_MODEL` (default `gemini-flash-latest`),
+`OPENROUTER_MODEL` (default `openrouter/free`), and `TUTOR_DAILY_LIMIT` (default 30). If you change the limit,
+change the `30` in the `aiUsage` rule too.
+
+Testing locally: `python3 -m http.server` can't run `api/`. Use `npx vercel dev` with the keys in a `.env.local` file.
+Free tiers send questions and code to the provider, and Gemini's free tier may use them to improve Google's
+products, so let students know.
+
+## Classes and challenges (teachers)
+
+Teachers build challenges (multiple choice, code with tests, written answers), add students to a class
+by Google email, and assign a challenge either as a **leaderboard** (any time before a due date, ranked by
+score then time) or as a **live game** (hosted by the teacher, everyone answers together, faster correct
+answers earn more).
+
+To approve a teacher: Firebase console → Firestore Database → Data → **Start collection** `teachers` →
+document ID = the teacher's Google email in lowercase (e.g. `teacher@school.edu`), no fields needed.
+They see **🧑‍🏫 Teach** in the sidebar after signing out and in again. Students find their classes under
+**🏫 Classes**.
+
+Grading runs in the teacher's browser (the free Firebase plan has no server code): multiple choice is
+checked against an answer key students can't read, code is graded by re-running the tests on the student's
+code, and written answers are marked by hand. Students can't write their own grade or leaderboard row.
+Results and the leaderboard update while the teacher has the assignment's page open.
 
 ## Adding or editing a lesson
 

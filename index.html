@@ -31,6 +31,7 @@
       <span class="chip hide-sm" id="level" title="Level">Lv 1</span>
       <span class="chip" id="xp" title="Experience points">0 XP</span>
       <button class="icon-btn" id="theme" aria-label="Toggle theme">☀️</button>
+      <div class="auth" id="auth"></div>
     </div>
   </header>
 
@@ -51,6 +52,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/xml-fold.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closetag.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/runmode/runmode.min.js"></script>
+  <!-- ⌘/Ctrl + / toggles comments, as in VS Code -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
   <!-- Autocomplete while typing -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/xml-hint.min.js"></script>
@@ -71,8 +74,10 @@
   <script src="js/sandbox.js"></script>
   <script src="js/color-picker.js"></script>
   <script src="js/playground.js"></script>
+  <script src="js/viewers.js"></script>
   <script src="js/widgets.js"></script>
   <script src="js/blocks.js"></script>
+  <script src="js/tutor.js"></script>
 
   <!-- Course content: one file per course, in learning-path order -->
   <script src="content/html.js"></script>
@@ -84,6 +89,12 @@
   <script src="content/node.js"></script>
   <script src="content/nextjs.js"></script>
 
+  <!-- Classes, challenge builder, assignments, leaderboards and live games (needs js/cloud.js) -->
+  <script src="js/teach.js"></script>
   <script src="js/app.js"></script>
+
+  <!-- Google sign-in, progress sync and saved projects (Firebase). Disabled until js/firebase-config.js is filled in. -->
+  <script src="js/firebase-config.js"></script>
+  <script type="module" src="js/cloud.js"></script>
 </body>
 </html>

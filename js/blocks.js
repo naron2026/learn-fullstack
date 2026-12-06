@@ -43,7 +43,7 @@ const Blocks = {
   },
 
   playground(b) {
-    const pg = new Playground(b);
+    const pg = new Playground(Object.assign({ penName: b.title || document.title.split(" · ")[0] }, b));
     const wrap = document.createElement("div");
     wrap.appendChild(pg.el);
     // What the example's code does, plus something to try
@@ -192,8 +192,10 @@ const Blocks = {
       libs: b.libs,
       html: b.html, css: b.css, js: b.js,
       title: b.mode === "react" ? "Your component" : "Your code",
+      penName: b.title,
       height: b.height,
       tests: b.tests,
+      testsEl: testsBox,
       draftId: "ch:" + id,
       live: true,
       brief: b.prompt,
