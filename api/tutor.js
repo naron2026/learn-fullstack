@@ -116,6 +116,11 @@ async function countQuestion(token) {
     console.warn("[tutor] Firestore denied aiUsage: publish firestore.rules to turn on the daily limit");
     return (await tokenIsValid(token)) ? { ok: true, remaining: null } : { ok: false, status: 401 };
   }
+  if (got.status === 429) {
+    // Firestore's daily quota is used up: the student can't be counted today, but shouldn't lose the tutor
+    console.warn("[tutor] Firestore quota exhausted: answering without counting the question");
+    return (await tokenIsValid(token)) ? { ok: true, remaining: null } : { ok: false, status: 401 };
+  }
   if (!got.ok && got.status !== 404) return { ok: false, status: 503 };
   const doc = got.status === 404 ? null : await got.json();
 
@@ -132,6 +137,7 @@ async function countQuestion(token) {
     body: JSON.stringify({ fields: { day: { integerValue: String(today) }, count: { integerValue: String(count) } } }),
   });
   if (put.status === 401) return { ok: false, status: 401 };
+  if (put.status === 429) return { ok: true, remaining: null }; // quota used up mid-way: the read above proved the sign-in
   // 403: the rules refused (limit reached); anything else, such as two questions at once, is worth a retry
   if (!put.ok) return { ok: false, status: put.status === 403 ? 429 : 503, remaining: 0 };
   return { ok: true, remaining: DAILY_LIMIT - count };
