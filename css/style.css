@@ -164,7 +164,15 @@ kbd {
   overflow-y: auto; border-right: 1px solid var(--border); padding: 18px 14px 40px;
   background: var(--bg-2);
 }
-.main { padding: 32px clamp(16px, 4vw, 56px) 80px; min-width: 0; }
+.main { padding: 32px clamp(16px, 4vw, 56px) 80px; min-width: 0; container-type: inline-size; }
+/* Lesson code playgrounds and challenges use the full width of the content area (up to 1600px), not just
+   the 900px reading column, so the code and preview have room. 100cqw is the content area's width. */
+.lesson-blocks .bk-pg > .pg,
+.lesson-blocks .challenge {
+  width: min(100cqw, 1600px);
+  margin-left: calc(50% - min(50cqw, 800px));
+}
+.lesson-blocks .challenge .ch-body { max-width: 900px; }
 /* Desktop: the menu button collapses the sidebar to an icon rail (choice saved in Prefs).
    Padding is unchanged, so icons stay exactly where they were. */
 @media (min-width: 1001px) {
